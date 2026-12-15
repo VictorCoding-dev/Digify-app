@@ -1,0 +1,150 @@
+name: Gerar APK do Digify
+
+# Digify = Auxio 4.1.5 (https://github.com/OxygenCobalt/Auxio), GPL-3.0
+
+on:
+  workflow_dispatch:
+  push:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: OxygenCobalt/Auxio
+          ref: 5bd1efe61db23f544df43ab012799ba01e368db9
+          path: src
+          submodules: recursive
+      - uses: actions/setup-java@v5
+        with:
+          distribution: jetbrains
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Aplicar nome e icone
+        working-directory: src
+        run: |
+          sudo apt-get update && sudo apt-get install -y ninja-build
+          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q Pillow
+          /tmp/venv/bin/python - <<'PYTHON'
+          import glob, os, re
+          from PIL import Image
+
+          APP_ID = "com.victorcoding.digify"
+          RES = "app/src/main/res"
+
+          def sub(path, old, new):
+              text = open(path, encoding="utf-8").read()
+              assert old in text, f"'{old}' não encontrado em {path}"
+              open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+
+          def write(path, text):
+              os.makedirs(os.path.dirname(path), exist_ok=True)
+              open(path, "w", encoding="utf-8").write(text)
+
+          def save(img, path):
+              os.makedirs(os.path.dirname(path), exist_ok=True)
+              img.save(path)
+
+          # Nome exibido em todos os idiomas (só textos; estilos e código ficam iguais)
+          changed = 0
+          for f in glob.glob("app/src/*/res/values*/strings*.xml") + glob.glob("app/src/*/res/values*/donottranslate.xml"):
+              text = open(f, encoding="utf-8").read()
+              new = re.sub(r">[^<]*<", lambda m: re.sub("Auxio", "Digify", m[0]), text)
+              if new != text:
+                  open(f, "w", encoding="utf-8").write(new)
+                  changed += 1
+          assert changed, "nenhum texto renomeado"
+
+          # Identificador do app (permite instalar junto com o Auxio original)
+          sub("app/build.gradle", "applicationId namespace", f'applicationId "{APP_ID}"')
+          sub(f"{RES}/values/donottranslate.xml", "org.oxycblt.auxio.image.CoverProvider", f"{APP_ID}.image.CoverProvider")
+          sub("app/src/debug/res/values/donottranslate.xml", "org.oxycblt.auxio.debug.image.CoverProvider", f"{APP_ID}.debug.image.CoverProvider")
+          # APK release assinado, pronto para instalar
+          sub("app/build.gradle", "minifyEnabled true", "signingConfig signingConfigs.debug\n            minifyEnabled true")
+
+          # "Sobre": crédito de quem modificou, abaixo do autor original
+          ABOUT = f"{RES}/layout/fragment_about.xml"
+          FRAGMENT = "app/src/main/java/org/oxycblt/auxio/settings/AboutFragment.kt"
+          donate = '<TextView\n                        android:id="@+id/about_donate"'
+          credit = """<TextView
+                                  android:id="@+id/about_modified_by"
+                                  style="@style/Widget.Auxio.TextView.Icon.Clickable"
+                                  android:layout_width="match_parent"
+                                  android:layout_height="wrap_content"
+                                  android:text="@string/lbl_modified_by"
+                                  app:drawableStartCompat="@drawable/ic_code_24"
+                                  app:drawableTint="?attr/colorControlNormal" />
+
+                              """
+          sub(ABOUT, donate, credit + donate)
+          sub(FRAGMENT, "binding.aboutDonate.setOnClickListener",
+              'binding.aboutModifiedBy.setOnClickListener {\n'
+              '            requireContext().openInBrowser("https://github.com/VictorCoding-dev")\n'
+              '        }\n'
+              '        binding.aboutDonate.setOnClickListener')
+          sub(f"{RES}/values/donottranslate.xml", "</resources>",
+              '    <string name="lbl_modified_by" translatable="false">Modificado por: VictorCoding-dev</string>\n</resources>')
+
+          # Ícones
+          src = Image.open("../icon.png").convert("RGB").resize((512, 512), Image.LANCZOS)
+
+          def silhouette(box):
+              # Só o desenho claro/azul; o fundo preto e os círculos ficam transparentes
+              crop = src.crop(box)
+              alpha = Image.new("L", crop.size)
+              alpha.putdata([255 if max(p) > 180 else 0 for p in crop.getdata()])
+              side = max(crop.size)
+              mask = Image.new("L", (side, side), 0)
+              mask.paste(alpha, ((side - crop.width) // 2, (side - crop.height) // 2))
+              out = Image.new("RGBA", (side, side), (255, 255, 255, 0))
+              out.putalpha(mask)
+              return out
+
+          for name in ("ic_launcher_foreground", "ic_splash_anim", "ic_auxio_24"):
+              os.remove(f"{RES}/drawable/{name}.xml")
+
+          save(src.resize((432, 432), Image.LANCZOS), f"{RES}/drawable-nodpi/ic_launcher_foreground.png")
+          save(src.resize((432, 432), Image.LANCZOS), f"{RES}/drawable-nodpi/ic_splash_anim.png")
+
+          mono = Image.new("RGBA", (512, 512), (255, 255, 255, 0))
+          mono.alpha_composite(silhouette((130, 115, 382, 385)).resize((270, 270), Image.LANCZOS), (121, 121))
+          save(mono.resize((432, 432), Image.LANCZOS), f"{RES}/drawable-nodpi/ic_launcher_monochrome.png")
+
+          write(f"{RES}/drawable/ic_launcher_background.xml",
+                '<shape xmlns:android="http://schemas.android.com/apk/res/android">\n    <solid android:color="#000000"/>\n</shape>\n')
+          sub(f"{RES}/mipmap-anydpi-v26/ic_launcher.xml",
+              '<monochrome android:drawable="@drawable/ic_launcher_foreground"/>',
+              '<monochrome android:drawable="@drawable/ic_launcher_monochrome"/>')
+
+          small = silhouette((132, 116, 380, 298))  # fone sem o texto, para a notificação
+          legacy = src.crop((86, 86, 426, 426))
+          for dpi, scale in {"mdpi": 1, "hdpi": 1.5, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}.items():
+              os.remove(f"{RES}/mipmap-{dpi}/ic_launcher.webp")
+              save(legacy.resize((int(48 * scale),) * 2, Image.LANCZOS), f"{RES}/mipmap-{dpi}/ic_launcher.png")
+              save(small.resize((int(24 * scale),) * 2, Image.LANCZOS), f"{RES}/drawable-{dpi}/ic_auxio_24.png")
+
+          print(f"Digify aplicado: {changed} arquivos de texto renomeados")
+          PYTHON
+      - name: Compilar
+        working-directory: src
+        shell: bash
+        run: |
+          set -o pipefail
+          bash gradlew app:assembleRelease --no-daemon 2>&1 | tee ../build.log
+      - name: Mostrar o erro no resumo
+        if: failure()
+        run: |
+          msg=$(grep -A4 -E "^e: |error:|What went wrong" build.log | head -40)
+          [ -z "$msg" ] && msg=$(tail -n 25 build.log)
+          msg=${msg//'%'/%25}
+          msg=${msg//$'\n'/%0A}
+          echo "::error title=Erro do build::$msg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Digify-apk
+          path: src/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
