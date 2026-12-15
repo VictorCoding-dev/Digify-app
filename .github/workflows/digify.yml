@@ -1,6 +1,6 @@
 name: Gerar APK do Digify
 
-# Digify = Auxio 4.1.5 (https://github.com/OxygenCobalt/Auxio), GPL-3.0
+# Digify = Auxio 4.1.5 (https://github.com/OxygenCobalt/Auxio), GPL-3.0,
 
 on:
   workflow_dispatch:
@@ -90,7 +90,7 @@ jobs:
               '    <string name="lbl_modified_by" translatable="false">Modificado por: VictorCoding-dev</string>\n</resources>')
 
           # Ícones
-          src = Image.open("../icon.png").convert("RGB").resize((512, 512), Image.LANCZOS)
+          src = Image.open("../DIGIFY.png").convert("RGB").resize((512, 512), Image.LANCZOS)
 
           def silhouette(box):
               # Só o desenho claro/azul; o fundo preto e os círculos ficam transparentes
