@@ -19,7 +19,7 @@ jobs:
           submodules: recursive
       - uses: actions/setup-java@v5
         with:
-          distribution: jetbrains
+          distribution: temurin
           java-version: '21'
       - uses: android-actions/setup-android@v3
         with:
@@ -133,6 +133,7 @@ jobs:
         working-directory: src
         shell: bash
         run: |
+          rm -f gradle/gradle-daemon-jvm.properties  # usa o Java instalado acima
           set -o pipefail
           bash gradlew app:assembleRelease --no-daemon 2>&1 | tee ../build.log
       - name: Mostrar o erro no resumo
